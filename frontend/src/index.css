@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg: #f8fafc;
+    --bg-card: #ffffff;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --text-muted: #64748b;
+  }
+  .dark {
+    --bg: #0b1220;
+    --bg-card: #0f1a2e;
+    --border: #1e2d45;
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+  }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border bg-[var(--bg-card)] border-[var(--border)] shadow-card;
+  }
+  .input-base {
+    @apply w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2.5
+      text-sm outline-none transition-colors placeholder:text-slate-500
+      focus:border-cyan focus:ring-2 focus:ring-cyan/20;
+  }
+  .muted { color: var(--text-muted); }
+}
+
+/* Scrollbars */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+/* Log panel monospace */
+.log-line { font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; }
+
+/* Skeleton pulse */
+.skeleton {
+  @apply animate-pulse rounded-lg bg-slate-700/40 dark:bg-slate-700/40 bg-slate-200;
+}
