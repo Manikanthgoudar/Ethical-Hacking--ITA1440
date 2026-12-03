@@ -13,10 +13,9 @@ export function Footer() {
           </div>
           <div className="text-xs text-slate-500 space-y-1 md:text-right">
             <p>
-              <span className="text-slate-400 font-medium">Academic Project — Ethical Hacking (ITA1440)</span>
+              <span className="text-slate-400 font-medium">DNSGuard – DNS Security Auditor</span>
             </p>
-            <p>Presented by <span className="text-slate-300">Manikanth Goudar (192311300)</span></p>
-            <p>Guided by <span className="text-slate-300">Dr. Mayuranathan M</span></p>
+            <p>For educational and authorised security testing only.</p>
           </div>
         </div>
         <div className="mt-6 pt-4 border-t border-[var(--border)] flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">

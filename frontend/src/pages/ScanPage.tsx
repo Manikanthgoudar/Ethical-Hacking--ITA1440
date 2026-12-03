@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '@/api/client'
+import { isDemoDomain } from '@/types'
 import { ScanForm } from '@/components/scan/ScanForm'
 import { PipelineStepper, DEFAULT_STAGES, type Stage } from '@/components/scan/PipelineStepper'
 import { LogPanel, type LogEntry } from '@/components/scan/LogPanel'
@@ -59,6 +60,16 @@ export function ScanPage() {
                 break
               case 'scan_complete':
                 setLog((l) => [...l, { ts: data.ts, message: `Scan complete — score ${data.score}/100 (${data.grade})` }])
+                if (data.partial) {
+                  setLog((l) => [...l, {
+                    ts: data.ts,
+                    message: '⚠ Some stages failed — results are partial. See the results page for details.',
+                    severity: 'critical',
+                  }])
+                }
+                if (data.mode === 'demo') {
+                  setLog((l) => [...l, { ts: data.ts, message: 'Demo scan — results are fixture data, not a genuine audit.', severity: 'critical' }])
+                }
                 es.close()
                 setTimeout(() => navigate(`/results/${scan_id}`), 1200)
                 break
@@ -114,6 +125,15 @@ export function ScanPage() {
           Run a non-intrusive DNS security audit: nameserver discovery, zone transfer exposure and DNSSEC validation.
         </p>
       </header>
+
+      {domain && isDemoDomain(domain) && (
+        <div className="mb-6 rounded-xl border border-medium/30 bg-medium/10 px-4 py-3" role="note">
+          <p className="text-sm text-medium">
+            <span className="font-semibold">DEMO MODE —</span> this scan uses predefined fixture data
+            and performs no live DNS queries. Results are stored as demo data.
+          </p>
+        </div>
+      )}
 
       <div className="grid lg:grid-cols-[2fr_1fr] gap-8">
         {/* Form column */}

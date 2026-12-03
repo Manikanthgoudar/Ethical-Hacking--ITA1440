@@ -7,7 +7,7 @@ for real-time progress, PDF/JSON report generation, and scan history.
 import asyncio
 import json
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request, BackgroundTasks, Query
@@ -24,7 +24,7 @@ from .modules.report import generate_pdf, generate_json
 app = FastAPI(
     title="DNSGuard – DNS Security Auditor",
     version="1.0.0",
-    description="Automated DNS Security Audit API — ITA1440",
+    description="Automated DNS Security Audit API",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
 )
@@ -90,7 +90,7 @@ async def startup():
 # ----- Health -----
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "version": "1.0.0", "ts": datetime.utcnow().isoformat() + "Z"}
+    return {"status": "ok", "version": "1.0.0", "ts": datetime.now(timezone.utc).isoformat()}
 
 
 # ----- Start scan -----
@@ -99,15 +99,17 @@ async def create_scan(req: ScanRequest, request: Request, bg: BackgroundTasks):
     ip = request.client.host if request.client else "0.0.0.0"
     _check_rate_limit(ip)
 
+    mode = "demo" if req.domain in engine.DEMO_DOMAINS else "live"
     scan_id = await storage.create_scan(
         domain=req.domain,
         opt_zone_transfer=req.options.get("zone_transfer", True),
         opt_dnssec=req.options.get("dnssec", True),
         consent_given=req.consent,
         requester_ip=ip,
+        scan_mode=mode,
     )
     bg.add_task(engine.run_scan, scan_id)
-    return {"scan_id": scan_id, "domain": req.domain}
+    return {"scan_id": scan_id, "domain": req.domain, "mode": mode}
 
 
 # ----- SSE progress stream -----

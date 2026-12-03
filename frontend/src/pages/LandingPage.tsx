@@ -99,7 +99,7 @@ export function LandingPage() {
         >
           <div className="inline-flex items-center gap-2 rounded-full border border-cyan/20 bg-cyan/10 px-4 py-1.5 text-xs font-medium text-cyan mb-6">
             <Lock className="h-3 w-3" aria-hidden="true" />
-            Ethical Hacking — ITA1440
+            DNS Security Auditing
           </div>
           <h1 className="text-4xl md:text-6xl font-bold text-slate-100 leading-tight mb-5">
             Find DNS misconfigurations

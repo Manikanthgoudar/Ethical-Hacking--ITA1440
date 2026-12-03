@@ -1,4 +1,4 @@
-import { ExternalLink, Shield, User, BookOpen, Server } from 'lucide-react'
+import { ExternalLink, Shield, Server } from 'lucide-react'
 
 const REFS = [
   { label: 'RFC 1035 – Domain names: Implementation and specification', url: 'https://datatracker.ietf.org/doc/html/rfc1035' },
@@ -36,7 +36,7 @@ export function AboutPage() {
         <Shield className="h-10 w-10 text-cyan mx-auto mb-4" aria-hidden="true" />
         <h1 className="text-3xl font-bold text-slate-100">About DNSGuard</h1>
         <p className="text-slate-400 mt-2 max-w-xl mx-auto">
-          An automated DNS security auditing tool built for the Ethical Hacking course (ITA1440).
+          An automated DNS security auditing tool for administrators and security professionals.
         </p>
       </section>
 
@@ -52,7 +52,7 @@ export function AboutPage() {
           <p>
             DNSGuard automates the checks that a security professional would perform manually, delivering
             a structured audit with severity ratings and actionable remediation guidance in under a
-            minute. The goal is to make routine DNS security hygiene accessible to administrators, pentesters and students.
+            minute. The goal is to make routine DNS security hygiene accessible to administrators and security teams.
           </p>
         </div>
       </section>
@@ -80,29 +80,6 @@ export function AboutPage() {
             <li>• <span className="text-slate-300 font-medium">Reports:</span> ReportLab (PDF), structured JSON schema</li>
             <li>• <span className="text-slate-300 font-medium">Deployment:</span> Docker Compose (frontend → nginx, backend → uvicorn)</li>
           </ul>
-        </div>
-      </section>
-
-      {/* Team */}
-      <section aria-labelledby="team-heading">
-        <h2 id="team-heading" className="text-xl font-bold text-slate-100 mb-4">Team & Guide</h2>
-        <div className="grid sm:grid-cols-2 gap-4">
-          <div className="card p-5 flex items-start gap-3">
-            <User className="h-5 w-5 text-cyan mt-0.5 flex-shrink-0" aria-hidden="true" />
-            <div>
-              <p className="text-sm font-semibold text-slate-100">Manikanth Goudar</p>
-              <p className="text-xs text-slate-400 mt-0.5">Student — 192311300</p>
-              <p className="text-xs text-slate-500 mt-1">Presented by</p>
-            </div>
-          </div>
-          <div className="card p-5 flex items-start gap-3">
-            <BookOpen className="h-5 w-5 text-cyan mt-0.5 flex-shrink-0" aria-hidden="true" />
-            <div>
-              <p className="text-sm font-semibold text-slate-100">Dr. Mayuranathan M</p>
-              <p className="text-xs text-slate-400 mt-0.5">Faculty Guide</p>
-              <p className="text-xs text-slate-500 mt-1">Ethical Hacking — ITA1440</p>
-            </div>
-          </div>
         </div>
       </section>
 

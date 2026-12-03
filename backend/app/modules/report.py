@@ -3,7 +3,7 @@ Report Export Module
 --------------------
 Generates PDF (ReportLab) and structured JSON reports for completed scans.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from io import BytesIO
 from typing import Optional
 
@@ -36,8 +36,7 @@ def _footer(canvas, doc):
     canvas.setFillColor(colors.HexColor("#64748B"))
     canvas.drawString(
         2 * cm, 1 * cm,
-        "DNSGuard – DNS Security Auditor | Ethical Hacking (ITA1440) | "
-        "Manikanth Goudar (192311300) | Guide: Dr. Mayuranathan M"
+        "DNSGuard – DNS Security Auditor"
     )
     canvas.drawRightString(19 * cm, 1 * cm, f"Page {doc.page}")
     canvas.restoreState()
@@ -69,13 +68,19 @@ def generate_pdf(scan: dict) -> bytes:
     # ---------------- Cover ----------------
     story.append(Spacer(1, 3 * cm))
     story.append(Paragraph("DNS Security Audit Report", h1))
+    if scan.get("is_demo"):
+        story.append(Spacer(1, 0.3 * cm))
+        story.append(Paragraph(
+            "DEMO MODE — fixture data, no live DNS queries were performed.",
+            ParagraphStyle("Demo", parent=center, textColor=colors.HexColor("#EAB308"))
+        ))
     story.append(Spacer(1, 0.5 * cm))
     story.append(Paragraph(f"<b>Domain:</b> {scan.get('domain')}", center))
     story.append(Paragraph(
         f"<b>Scan ID:</b> {scan.get('id')[:8]}…", center
     ))
     story.append(Paragraph(
-        f"<b>Generated:</b> {datetime.utcnow().isoformat()}Z", center
+        f"<b>Generated:</b> {datetime.now(timezone.utc).isoformat()}", center
     ))
     story.append(Spacer(1, 2 * cm))
     story.append(Paragraph(f"{scan.get('grade', 'N/A')}", grade_style))
@@ -120,7 +125,7 @@ def generate_pdf(scan: dict) -> bytes:
         "3. <b>DNSSEC Validation</b> – DNSKEY, DS and RRSIG checks against the resolver.<br/>"
         "4. <b>Risk Scoring</b> – Weighted deductions from 100 per finding.<br/>"
         "5. <b>Report</b> – Findings with remediation guidance and RFC references.<br/>"
-        "Tooling: dnspython; scanner by DNSGuard (ITA1440 class project).", body
+        "Tooling: dnspython; scanner by DNSGuard.", body
     ))
     story.append(Spacer(1, 1 * cm))
 
@@ -128,14 +133,21 @@ def generate_pdf(scan: dict) -> bytes:
     ns_records = scan.get("ns_records") or []
     if ns_records:
         story.append(Paragraph("Nameservers", h2))
-        ns_data = [["Nameserver", "IPv4", "IPv6", "RTT (ms)", "Reachable"]]
+        ns_data = [["Nameserver", "IPv4", "IPv6", "RTT (ms)", "Status"]]
         for ns in ns_records:
+            soa = ns.get("soa_status_label")
+            if ns.get("responsive") or ns.get("reachable"):
+                status_txt = f"Responsive — {soa or 'answered DNS query'}"
+            elif ns.get("dns_resolved") is False:
+                status_txt = "IP unresolved"
+            else:
+                status_txt = f"No DNS response — {soa or ns.get('error') or 'unresponsive'}"
             ns_data.append([
                 ns.get("hostname", ""),
                 ", ".join(ns.get("ipv4", [])) or "—",
                 ", ".join(ns.get("ipv6", [])) or "—",
                 str(ns.get("response_time_ms", "—")),
-                "Yes" if ns.get("reachable") else "No",
+                status_txt,
             ])
         ns_table = Table(ns_data, colWidths=[4*cm, 3.5*cm, 3.5*cm, 2*cm, 2.5*cm])
         ns_table.setStyle(TableStyle([
@@ -154,7 +166,12 @@ def generate_pdf(scan: dict) -> bytes:
         story.append(Paragraph("Zone Transfer (AXFR) Test", h2))
         ax_data = [["Nameserver", "IP", "Result", "Records"]]
         for a in axfr:
-            status_label = "VULNERABLE" if a.get("status") == "vulnerable" else a.get("status", "—").capitalize()
+            if a.get("vulnerable") or a.get("status") in ("vulnerable", "success"):
+                status_label = "VULNERABLE (full transfer)"
+            elif a.get("status") == "refused":
+                status_label = "Refused (secure)"
+            else:
+                status_label = a.get("status", "—").replace("_", " ").capitalize()
             ax_data.append([
                 a.get("nameserver", ""),
                 a.get("ip", ""),
@@ -178,11 +195,19 @@ def generate_pdf(scan: dict) -> bytes:
         story.append(Paragraph("DNSSEC Validation", h2))
         dnssec_rows = [
             ["Check", "Result"],
+            ["Validation Status", _safe_str(dnssec.get("validation_status"), "indeterminate").upper()
+                + (f" — {dnssec.get('validation_status_label')}" if dnssec.get("validation_status_label") else "")],
             ["DNSSEC Enabled", "Yes" if dnssec.get("enabled") else "No"],
-            ["DS at Parent", "Yes" if dnssec.get("ds_present_at_parent") else "No"],
-            ["Signature Valid", "Yes" if dnssec.get("signature_valid") else "No"],
-            ["NSEC/NSEC3", "Yes" if dnssec.get("nsec_nsec3_present") else "No"],
+            ["DNSKEY Present", "Yes" if dnssec.get("dnskey_present") else "No"],
+            ["DS at Parent", {
+                "present": "Present", "missing": "Missing (unsigned delegation)",
+                "error": "Lookup error", "unknown": "Unknown",
+            }.get(dnssec.get("ds_status"), "No")],
+            ["DS Matches DNSKEY", "—" if dnssec.get("ds_matched_dnskey") is None
+                else ("Yes" if dnssec.get("ds_matched_dnskey") else "No")],
+            ["RRSIG Present", "Yes" if dnssec.get("rrsig_present") else "No / not returned"],
             ["Expired RRSIGs", str(len(dnssec.get("rrsig_expired", [])))],
+            ["NSEC/NSEC3", dnssec.get("nsec_type") or "None detected"],
             ["Algorithm Issues", str(len(dnssec.get("algorithm_issues", [])))],
         ]
         d_table = Table(dnssec_rows, colWidths=[6*cm, 10*cm])
@@ -216,7 +241,7 @@ def generate_pdf(scan: dict) -> bytes:
     story.append(PageBreak())
     story.append(Paragraph("Disclaimer", h2))
     story.append(Paragraph(
-        "This report was generated by DNSGuard, an academic tool for the Ethical Hacking (ITA1440) course. "
+        "This report was generated by DNSGuard, an automated DNS security auditing tool. "
         "The checks performed are non-intrusive DNS queries (NS, A/AAAA, DNSKEY, DS, RRSIG lookups and a single "
         "zone-transfer attempt per nameserver). No exploitation, brute-force or intrusive testing was performed. "
         "The tool should only be used on domains you own or have explicit written permission to test. "
@@ -238,9 +263,11 @@ def generate_pdf(scan: dict) -> bytes:
 def generate_json(scan: dict) -> dict:
     """Generate a machine-readable JSON report for a scan."""
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "domain": scan.get("domain"),
         "scan_id": scan.get("id"),
+        "scan_mode": scan.get("scan_mode") or "live",
+        "is_demo": bool(scan.get("is_demo")),
         "timestamp": scan.get("created_at"),
         "duration_seconds": scan.get("duration_seconds"),
         "score": scan.get("score"),

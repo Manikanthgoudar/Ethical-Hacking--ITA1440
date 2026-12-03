@@ -16,6 +16,17 @@ AsyncSessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=F
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Lightweight migration: add scan_mode to pre-existing databases.
+        def _add_scan_mode(sync_conn):
+            inspector_result = sync_conn.execute(
+                sql_text("PRAGMA table_info(scans)")
+            )
+            cols = [row[1] for row in inspector_result]
+            if "scan_mode" not in cols:
+                sync_conn.execute(sql_text(
+                    "ALTER TABLE scans ADD COLUMN scan_mode VARCHAR(10) NOT NULL DEFAULT 'live'"
+                ))
+        await conn.run_sync(_add_scan_mode)
 
 
 async def get_db() -> AsyncSession:
@@ -29,6 +40,7 @@ async def create_scan(
     opt_dnssec: bool,
     consent_given: bool,
     requester_ip: str,
+    scan_mode: str = "live",
 ) -> str:
     scan_id = str(uuid.uuid4())
     async with AsyncSessionLocal() as session:
@@ -36,6 +48,7 @@ async def create_scan(
             id=scan_id,
             domain=domain,
             status="pending",
+            scan_mode=scan_mode,
             opt_zone_transfer=opt_zone_transfer,
             opt_dnssec=opt_dnssec,
             consent_given=consent_given,

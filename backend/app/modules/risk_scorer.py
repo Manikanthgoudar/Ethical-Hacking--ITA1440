@@ -3,24 +3,66 @@ Risk Scorer Module
 ------------------
 Converts raw scan results into structured findings with severity,
 explanation, remediation and an overall security score (0–100 / A–F).
+
+Scoring policy (documented for demonstration)
+==============================================
+Base score: 100 points.
+
+Each finding carries a severity with a deduction weight:
+
+    critical  40
+    high      20
+    medium    10
+    low        5
+    info       0  (no deduction)
+
+De-duplication rules (a vulnerability is only deducted once, or at a
+reduced rate for repeat occurrences of the SAME underlying class):
+
+    1. Zone transfer exposure (AXFR): the first vulnerable nameserver
+       deducts the full critical weight (40). Each additional vulnerable
+       nameserver deducts 10 additional points (same underlying
+       misconfiguration, wider blast radius).
+    2. Expired RRSIG signatures: at most one deduction regardless of how
+       many signatures are expired (same rollover failure).
+    3. Deprecated algorithms: at most one deduction per distinct algorithm
+       (the remediation is a single algorithm rollover).
+
+Classification types (so failed assessments are never reported as
+confirmed vulnerabilities):
+
+    vulnerability - confirmed, evidence-backed security weakness
+    warning       - security configuration warning (e.g. DNSSEC not enabled)
+    incomplete    - assessment could not be completed (network/timeout);
+                    zero deduction, shown separately in the UI
+
+Score is clamped to [0, 100]. Grade thresholds:
+
+    A >= 90, B >= 75, C >= 60, D >= 45, F below 45.
 """
 from typing import List, Optional
 import uuid
 
+
+# ------------------------- Scoring configuration -------------------------
 
 SEVERITY_SCORES = {
     "critical": 40,
     "high": 20,
     "medium": 10,
     "low": 5,
+    "info": 0,
 }
+
+# Repeat-occurrence deduction for the same vulnerability class (AXFR exposure).
+AXFR_REPEAT_DEDUCTION = 10
 
 GRADE_THRESHOLDS = [
     (90, "A"),
     (75, "B"),
     (60, "C"),
     (45, "D"),
-    (0,  "F"),
+    (0, "F"),
 ]
 
 
@@ -39,11 +81,13 @@ def _finding(
     explanation: str,
     remediation: str,
     rfc: Optional[str] = None,
+    finding_type: str = "vulnerability",
 ) -> dict:
     return {
         "id": str(uuid.uuid4()),
         "title": title,
         "severity": severity,
+        "finding_type": finding_type,
         "affected": affected,
         "evidence": evidence,
         "explanation": explanation,
@@ -65,7 +109,6 @@ def score_results(
     deductions: float = 0.0
 
     # ------------------------------------------------------------------ NS
-    reachable = [ns for ns in ns_records if ns.get("reachable")]
     total_ns = len(ns_records)
 
     if total_ns == 0:
@@ -87,11 +130,12 @@ def score_results(
             _finding(
                 title="Single Nameserver (No Redundancy)",
                 severity="low",
+                finding_type="warning",
                 affected=ns_records[0]["hostname"] if ns_records else domain,
                 evidence=f"Only 1 NS record found: {ns_records[0]['hostname'] if ns_records else ''}",
                 explanation="A single nameserver is a single point of failure. Outages or attacks can make the domain unresolvable.",
                 remediation="Add a second (or third) authoritative nameserver on a different network/ASN.",
-                rfc="RFC 1034 §4.1",
+                rfc="RFC 2182 §3",
             )
         )
         deductions += SEVERITY_SCORES["low"]
@@ -108,6 +152,7 @@ def score_results(
             _finding(
                 title="All Nameservers on Same /24 Subnet",
                 severity="medium",
+                finding_type="warning",
                 affected=", ".join(ns["hostname"] for ns in ns_records),
                 evidence=f"All NS IPv4 addresses share subnet {ipv4_nets[0]}.0/24",
                 explanation="Nameservers on the same subnet share the same failure domain. A single network outage or DDoS can take all servers offline simultaneously.",
@@ -117,34 +162,49 @@ def score_results(
         )
         deductions += SEVERITY_SCORES["medium"]
 
-    # Unreachable nameservers
+    # Unresponsive nameservers — an INCOMPLETE ASSESSMENT, not a confirmed
+    # vulnerability. Only reported when the server failed to answer ANY
+    # DNS query over UDP and TCP (see ns_discovery for status semantics).
     for ns in ns_records:
-        if not ns.get("reachable") and ns.get("ipv4") or ns.get("ipv6"):
+        has_ip = bool(ns.get("ipv4") or ns.get("ipv6"))
+        if has_ip and not ns.get("responsive") and not ns.get("reachable"):
+            label = ns.get("soa_status_label") or "No response to SOA probe"
             findings.append(
                 _finding(
-                    title="Nameserver Unresponsive",
-                    severity="medium",
+                    title="Nameserver Unresponsive (Assessment Incomplete)",
+                    severity="low",
+                    finding_type="incomplete",
                     affected=ns["hostname"],
-                    evidence=ns.get("error", "No response to probe"),
-                    explanation="An unresponsive nameserver may cause intermittent resolution failures for end users.",
-                    remediation="Investigate the nameserver for firewall rules, process failures, or network issues.",
+                    evidence=(
+                        f"{label}. IPs: {', '.join((ns.get('ipv4') or []) + (ns.get('ipv6') or []))}. "
+                        f"TCP/53: {ns.get('tcp_connect') or 'not tested'}."
+                    ),
+                    explanation=(
+                        "The nameserver did not answer any DNS query, so it could not be "
+                        "assessed. This may be a firewall block, a dead server, or a network "
+                        "restriction — it is NOT a confirmed vulnerability."
+                    ),
+                    remediation="Investigate the nameserver for firewall rules, process failures, or network issues, then re-run the audit.",
                     rfc="RFC 1034 §4.3.5",
                 )
             )
-            deductions += SEVERITY_SCORES["medium"]
+            # Incomplete assessments carry zero deduction.
 
     # ------------------------------------------------------------------ AXFR
     if opt_zone_transfer:
+        vulnerable_count = 0
         for axfr in axfr_results:
-            if axfr.get("status") == "vulnerable":
+            if axfr.get("vulnerable") or axfr.get("status") == "vulnerable":
+                vulnerable_count += 1
                 findings.append(
                     _finding(
                         title="Zone Transfer Allowed (AXFR Exposed)",
                         severity="critical",
                         affected=f"{axfr['nameserver']} ({axfr['ip']})",
                         evidence=(
-                            f"AXFR to {axfr['ip']} succeeded and returned "
-                            f"{axfr.get('record_count', '?')} records."
+                            f"Unauthorised AXFR over TCP to {axfr['ip']} succeeded and "
+                            f"returned {axfr.get('record_count', '?')} records. "
+                            f"Completed in {axfr.get('duration_ms', '?')} ms."
                         ),
                         explanation=(
                             "An open zone transfer allows any host on the internet to download your complete "
@@ -159,7 +219,11 @@ def score_results(
                         rfc="RFC 5936 §2.2; RFC 2845",
                     )
                 )
-                deductions += SEVERITY_SCORES["critical"]
+        if vulnerable_count:
+            # First occurrence: full weight. Additional occurrences of the
+            # same misconfiguration: reduced weight (de-duplication rule 1).
+            deductions += SEVERITY_SCORES["critical"]
+            deductions += max(0, vulnerable_count - 1) * AXFR_REPEAT_DEDUCTION
 
     # ------------------------------------------------------------------ DNSSEC
     if opt_dnssec and dnssec:
@@ -168,8 +232,9 @@ def score_results(
                 _finding(
                     title="DNSSEC Not Enabled",
                     severity="medium",
+                    finding_type="warning",
                     affected=domain,
-                    evidence="No DNSKEY records found.",
+                    evidence="No DNSKEY records returned by the resolver.",
                     explanation=(
                         "Without DNSSEC, DNS responses can be forged (Kaminsky attack, cache poisoning). "
                         "An attacker on-path or with access to a resolver cache can redirect users to malicious servers."
@@ -183,16 +248,21 @@ def score_results(
             )
             deductions += SEVERITY_SCORES["medium"]
         else:
-            if not dnssec.get("ds_present_at_parent"):
+            if dnssec.get("ds_status") == "missing":
                 findings.append(
                     _finding(
-                        title="DS Record Missing at Parent",
+                        title="DS Record Missing at Parent (Unsigned Delegation)",
                         severity="high",
+                        finding_type="warning",
                         affected=domain,
-                        evidence="DNSKEY exists but no DS record found at parent zone.",
+                        evidence=(
+                            "DNSKEY records exist but the parent zone returned no DS record "
+                            "(NODATA answer from the parent delegation)."
+                        ),
                         explanation=(
-                            "Without a DS record at the parent zone, the chain of trust is broken. Validating resolvers "
-                            "will treat the domain as insecure despite it being signed."
+                            "Without a DS record at the parent zone, the chain of trust is not established. "
+                            "Validating resolvers treat the domain as insecure despite it being signed, "
+                            "so the signatures provide no protection."
                         ),
                         remediation=(
                             "Log in to your domain registrar and publish the DS record (derived from your KSK). "
@@ -202,17 +272,30 @@ def score_results(
                     )
                 )
                 deductions += SEVERITY_SCORES["high"]
-
-            if dnssec.get("ds_present_at_parent") and not dnssec.get("signature_valid"):
+            elif dnssec.get("ds_status") == "error":
                 findings.append(
                     _finding(
-                        title="DS/DNSKEY Digest Mismatch",
+                        title="DS Lookup at Parent Failed (Assessment Incomplete)",
+                        severity="low",
+                        finding_type="incomplete",
+                        affected=domain,
+                        evidence=str(dnssec.get("ds_error") or "DS query error"),
+                        explanation="The DS record at the parent could not be retrieved, so the delegation status could not be determined. This is not a confirmed vulnerability.",
+                        remediation="Re-run the audit when the resolver is reachable.",
+                        rfc="RFC 4034 §5",
+                    )
+                )
+
+            if dnssec.get("ds_matched_dnskey") is False and dnssec.get("ds_present_at_parent"):
+                findings.append(
+                    _finding(
+                        title="DS/DNSKEY Digest Mismatch (Bogus Delegation)",
                         severity="high",
                         affected=domain,
-                        evidence="DS record present but validation against DNSKEY failed.",
+                        evidence="DS record(s) present at parent, but the digest does not match any KSK in the DNSKEY set.",
                         explanation=(
                             "A mismatch between the published DS hash and the DNSKEY record causes DNSSEC-aware "
-                            "resolvers to return SERVFAIL, making the domain unreachable for secure clients."
+                            "resolvers to return SERVFAIL, making the domain unreachable for validating clients."
                         ),
                         remediation=(
                             "Re-generate the DS record from your current KSK and update it at the registrar. "
@@ -224,15 +307,16 @@ def score_results(
                 )
                 deductions += SEVERITY_SCORES["high"]
 
-            for expired in dnssec.get("rrsig_expired", []):
+            if dnssec.get("rrsig_expired"):
                 findings.append(
                     _finding(
-                        title="Expired RRSIG Signature",
+                        title="Expired RRSIG Signatures",
                         severity="high",
                         affected=domain,
-                        evidence=(
-                            f"RRSIG covering {expired.get('type_covered')} "
-                            f"(key tag {expired.get('key_tag')}) expired on {expired.get('expiration')}."
+                        evidence="; ".join(
+                            f"RRSIG covering {e.get('type_covered')} (key tag {e.get('key_tag')}) "
+                            f"expired {e.get('expiration')}"
+                            for e in dnssec["rrsig_expired"]
                         ),
                         explanation=(
                             "DNSSEC-aware resolvers will reject responses with expired RRSIG records, "
@@ -246,16 +330,44 @@ def score_results(
                         rfc="RFC 4034 §3.1.5; RFC 7583",
                     )
                 )
+                # De-duplication rule 2: one deduction regardless of count.
                 deductions += SEVERITY_SCORES["high"]
 
+            if dnssec.get("rrsig_not_yet_valid"):
+                findings.append(
+                    _finding(
+                        title="RRSIG Signatures Not Yet Valid",
+                        severity="medium",
+                        finding_type="warning",
+                        affected=domain,
+                        evidence="; ".join(
+                            f"RRSIG covering {e.get('type_covered')} (key tag {e.get('key_tag')}) "
+                            f"not valid until {e.get('inception')}"
+                            for e in dnssec["rrsig_not_yet_valid"]
+                        ),
+                        explanation="Signatures whose inception time is in the future are rejected by validating resolvers (clock skew or misconfigured signing).",
+                        remediation="Check clock synchronisation and re-sign the zone with correct inception times (RFC 4034 §3.1.5).",
+                        rfc="RFC 4034 §3.1.5",
+                    )
+                )
+                deductions += SEVERITY_SCORES["medium"]
+
+            # De-duplication rule 3: one deduction per distinct algorithm.
+            seen_deprecated_algs = set()
             for issue in dnssec.get("algorithm_issues", []):
                 sev = issue.get("severity", "medium")
+                alg = issue.get("algorithm_number")
+                first_of_alg = alg not in seen_deprecated_algs
+                seen_deprecated_algs.add(alg)
                 findings.append(
                     _finding(
                         title=f"Weak/Deprecated DNSSEC Algorithm: {issue.get('algorithm')}",
                         severity=sev,
+                        finding_type="warning",
                         affected=domain,
-                        evidence=f"Key tag {issue.get('key_tag')}: {issue.get('issue')}",
+                        evidence=issue.get("evidence") or (
+                            f"{issue.get('record', 'DNSKEY')} key tag {issue.get('key_tag')}: {issue.get('issue')}"
+                        ),
                         explanation=(
                             "Deprecated algorithms such as RSASHA1 provide weaker security guarantees and "
                             "may not be accepted by all validating resolvers. RFC 8624 recommends ECDSAP256SHA256 or ED25519."
@@ -267,15 +379,17 @@ def score_results(
                         rfc="RFC 8624; RFC 6781",
                     )
                 )
-                deductions += SEVERITY_SCORES[sev]
+                if first_of_alg:
+                    deductions += SEVERITY_SCORES.get(sev, 0)
 
             if not dnssec.get("nsec_nsec3_present"):
                 findings.append(
                     _finding(
                         title="NSEC/NSEC3 Records Not Detected",
                         severity="low",
+                        finding_type="warning",
                         affected=domain,
-                        evidence="Neither NSEC nor NSEC3 records were found.",
+                        evidence="Neither NSEC (at apex) nor NSEC3PARAM records were returned by the resolver.",
                         explanation=(
                             "NSEC/NSEC3 records provide authenticated denial-of-existence. Without them, "
                             "DNSSEC validation for non-existent names may not work correctly."
@@ -290,7 +404,8 @@ def score_results(
                 deductions += SEVERITY_SCORES["low"]
 
     # ------------------------------------------------------------------ Score
-    score = max(0.0, 100.0 - deductions)
+    score = 100.0 - deductions
+    score = max(0.0, min(100.0, score))
     return {
         "score": round(score, 1),
         "grade": _grade(score),

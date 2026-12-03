@@ -15,9 +15,14 @@ export function formatDuration(seconds: number | null | undefined): string {
 
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return '—'
-  return new Date(iso).toLocaleString(undefined, {
+  // Backend timestamps are UTC. Older rows are stored without a timezone
+  // suffix; treat those as UTC so local/UTC mixing does not shift times.
+  let value = iso
+  if (!/[Zz]$|[+-]\d{2}:?\d{2}$/.test(iso)) value += 'Z'
+  return new Date(value).toLocaleString(undefined, {
     year: 'numeric', month: 'short', day: 'numeric',
-    hour: '2-digit', minute: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    timeZoneName: 'short',
   })
 }
 

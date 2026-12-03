@@ -83,8 +83,14 @@ async def test_full_demo_scan_flow(client):
     assert report_r.status_code == 200
     report = report_r.json()
     assert report["domain"] == "vulnerable.example"
-    assert report["schema_version"] == "1.0"
+    assert report["schema_version"] == "1.1"
+    assert report["is_demo"] is True
+    assert report["scan_mode"] == "demo"
     assert len(report["findings"]) > 0
+
+    # Demo scans must be flagged in the scan record itself
+    assert result["scan_mode"] == "demo"
+    assert result["is_demo"] is True
 
     # PDF report
     pdf_r = await client.get(f"/api/scans/{scan_id}/report.pdf")

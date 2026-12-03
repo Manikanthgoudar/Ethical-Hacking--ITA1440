@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import type { ScanSummary } from '@/types'
 import { formatDate, formatDuration, scoreColor, gradeColor, cn } from '@/lib/utils'
 import { Button } from '@/components/ui/Button'
-import { SeverityBadge, StatusBadge } from '@/components/ui/Badge'
+import { SeverityBadge, StatusBadge, ModeBadge } from '@/components/ui/Badge'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { useAppToast } from '@/App'
@@ -132,6 +132,7 @@ export function HistoryPage() {
               <thead>
                 <tr className="text-xs text-slate-500 uppercase tracking-wide border-b border-[var(--border)] bg-navy-800/40">
                   <th className="px-4 py-3 text-left font-medium">Domain</th>
+                  <th className="px-4 py-3 text-left font-medium">Mode</th>
                   <th className="px-4 py-3 text-left font-medium">Date</th>
                   <th className="px-4 py-3 text-left font-medium">Score</th>
                   <th className="px-4 py-3 text-left font-medium">Status</th>
@@ -157,6 +158,9 @@ export function HistoryPage() {
                           <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <ModeBadge isDemo={s.is_demo} />
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
                       {formatDate(s.created_at)}

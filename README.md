@@ -1,8 +1,5 @@
 # DNSGuard – DNS Security Auditor
 
-> **Academic project — Ethical Hacking (ITA1440)**  
-> Presented by **Manikanth Goudar (192311300)** · Guided by **Dr. Mayuranathan M**
-
 ---
 
 An automated DNS security auditing tool that detects open zone transfers and DNSSEC misconfigurations.
@@ -133,6 +130,37 @@ Click **"Vulnerable demo"** or **"Safe demo"** on the scan page to load realisti
 
 You can also manually enter **`zonetransfer.me`**, a real domain maintained by [DigiNinja](https://digi.ninja/projects/zonetransferme.php) specifically for AXFR testing.
 
+## Risk scoring formula
+
+The security score starts at **100** and is reduced by weighted deductions per
+finding, then clamped to `[0, 100]`:
+
+| Severity | Deduction |
+|---|---|
+| Critical | 40 |
+| High | 20 |
+| Medium | 10 |
+| Low | 5 |
+| Info / incomplete | 0 |
+
+De-duplication rules (one vulnerability is not deducted twice):
+
+1. **AXFR exposure** — the first vulnerable nameserver deducts the full 40;
+   each additional vulnerable nameserver deducts only 10 more (same
+   misconfiguration, wider blast radius).
+2. **Expired RRSIG signatures** — one deduction regardless of how many
+   signatures are expired (single rollover failure).
+3. **Deprecated algorithms** — one deduction per distinct algorithm number.
+
+Failed or incomplete assessments (network timeouts, lookup errors) carry a
+`finding_type` of `incomplete` and deduct **nothing** — they are never
+presented as confirmed vulnerabilities.
+
+Grades: **A ≥ 90, B ≥ 75, C ≥ 60, D ≥ 45, F < 45.**
+
+Example (live scan of `zonetransfer.me`): 100 − 40 (AXFR) − 10 (second NS)
+− 20 (missing DS) − 10 (deprecated algorithm 7) − 5 (no NSEC) = **15 / F**.
+
 ## Security design
 
 - Mandatory authorisation consent checkbox; consent logged with each scan
@@ -146,6 +174,7 @@ You can also manually enter **`zonetransfer.me`**, a real domain maintained by [
 
 - AXFR uses TCP; UDP queries use the configured public resolver (not the domain's own authoritative servers for DNSKEY/DS lookups — this is by design for consistency but means DNSSEC results reflect the resolver's view, not an authoritative answer)
 - Full DNSSEC cryptographic validation requires the resolver to have DNSSEC validation enabled; querying 8.8.8.8 or 1.1.1.1 provides this
+- Some recursive resolvers do not return RRSIG records for direct RRSIG queries (or alongside DNSKEY answers); in that case signature expiry is reported as *not assessable* rather than passing
 - Zone comparison / diff is score-trend only; fine-grained finding diff is not yet implemented
 - Settings page is UI-only; backend settings must be changed via `.env`
 

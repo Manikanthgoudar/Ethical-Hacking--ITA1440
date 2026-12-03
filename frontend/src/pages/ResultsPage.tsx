@@ -3,13 +3,13 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
   Download, FileJson, RefreshCw, Server, Shield, Globe,
-  List, Database, ChevronRight, CheckCircle2, XCircle, AlertTriangle,
+  List, Database, ChevronRight, CheckCircle2, XCircle, AlertTriangle, MinusCircle,
 } from 'lucide-react'
 import { api } from '@/api/client'
-import type { ScanResult, Finding } from '@/types'
+import type { ScanResult, Finding, NameserverInfo, AXFRResult, DNSSECResult, AXFRStatus } from '@/types'
 import { SEVERITY_ORDER, SEVERITY_META, formatDuration, formatDate, scoreColor, cn, copyToClipboard } from '@/lib/utils'
 import { Button } from '@/components/ui/Button'
-import { SeverityBadge, StatusBadge } from '@/components/ui/Badge'
+import { SeverityBadge, StatusBadge, ModeBadge, FindingTypeBadge } from '@/components/ui/Badge'
 import { SkeletonCard, Skeleton } from '@/components/ui/Skeleton'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { ScoreGauge } from '@/components/charts/ScoreGauge'
@@ -92,15 +92,34 @@ export function ResultsPage() {
     )
   }
 
+  if (scan.status === 'failed') {
+    return (
+      <div className="mx-auto max-w-6xl px-4 py-8">
+        <EmptyState
+          icon={<XCircle className="h-8 w-8 text-critical" aria-hidden="true" />}
+          title={`Scan failed: ${scan.domain}`}
+          description={scan.error_message ?? 'The scan could not be completed. See the error below.'}
+          action={<Button onClick={() => navigate('/scan')}>Start a new scan</Button>}
+        />
+        {scan.error_message && (
+          <pre className="card mt-4 p-4 text-xs font-mono text-critical/80 whitespace-pre-wrap">
+            {scan.error_message}
+          </pre>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-sm text-slate-500 mb-1">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500 mb-1">
             <Link to="/history" className="hover:text-cyan transition-colors">History</Link>
             <ChevronRight className="h-3 w-3" aria-hidden="true" />
             <span className="font-mono text-slate-300">{scan.domain}</span>
+            <ModeBadge isDemo={scan.is_demo} />
           </div>
           <h1 className="text-2xl font-bold font-mono text-cyan">{scan.domain}</h1>
           <p className="text-sm text-slate-400 mt-1">
@@ -132,6 +151,25 @@ export function ResultsPage() {
           </a>
         </div>
       </div>
+
+      {/* Demo / partial banners */}
+      {scan.is_demo && (
+        <div className="rounded-xl border border-medium/30 bg-medium/10 px-4 py-3 flex items-center gap-2" role="note">
+          <AlertTriangle className="h-4 w-4 text-medium flex-shrink-0" aria-hidden="true" />
+          <p className="text-sm text-medium">
+            <span className="font-semibold">DEMO MODE —</span> this scan used predefined fixture
+            data. No live DNS queries were performed and these results are not a genuine audit.
+          </p>
+        </div>
+      )}
+      {!scan.is_demo && scan.error_message && scan.status === 'done' && (
+        <div className="rounded-xl border border-medium/30 bg-medium/10 px-4 py-3 flex items-start gap-2" role="note">
+          <AlertTriangle className="h-4 w-4 text-medium flex-shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="text-sm text-medium">
+            <span className="font-semibold">Partial results —</span> {scan.error_message}
+          </p>
+        </div>
+      )}
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
@@ -192,7 +230,7 @@ export function ResultsPage() {
           {activeTab === 'overview' && <OverviewTab scan={scan} counts={counts} findings={findings} />}
           {activeTab === 'nameservers' && <NameserversTab ns={scan.ns_records ?? []} />}
           {activeTab === 'zone_transfer' && <ZoneTransferTab axfr={scan.axfr_results ?? []} />}
-          {activeTab === 'dnssec' && <DNSSECTab dnssec={scan.dnssec_results} />}
+          {activeTab === 'dnssec' && <DNSSECTab dnssec={scan.dnssec_results} isDemo={scan.is_demo} />}
           {activeTab === 'findings' && (
             <FindingsTab
               findings={filteredFindings}
@@ -229,7 +267,33 @@ function OverviewTab({ scan, counts, findings }: {
   )
 }
 
-function NameserversTab({ ns }: { ns: ReturnType<() => ScanResult['ns_records']> }) {
+function NsStatusPill({ ns }: { ns: NameserverInfo }) {
+  const responsive = ns.responsive ?? ns.reachable
+  if (!ns.dns_resolved && !(ns.ipv4.length || ns.ipv6.length)) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+        <MinusCircle className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+        IP address unresolved
+      </span>
+    )
+  }
+  if (responsive) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-pass">
+        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+        DNS responsive
+      </span>
+    )
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs text-medium">
+      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+      No DNS response
+    </span>
+  )
+}
+
+function NameserversTab({ ns }: { ns: NameserverInfo[] }) {
   if (!ns || !ns.length) {
     return <EmptyState title="No nameservers" description="NS discovery returned no results." />
   }
@@ -242,7 +306,9 @@ function NameserversTab({ ns }: { ns: ReturnType<() => ScanResult['ns_records']>
             <th className="pb-2 text-left font-medium">IPv4</th>
             <th className="pb-2 text-left font-medium">IPv6</th>
             <th className="pb-2 text-left font-medium">RTT</th>
-            <th className="pb-2 text-left font-medium">Reachable</th>
+            <th className="pb-2 text-left font-medium">DNS Status</th>
+            <th className="pb-2 text-left font-medium">SOA Query</th>
+            <th className="pb-2 text-left font-medium">TCP/53</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-[var(--border)]">
@@ -252,96 +318,152 @@ function NameserversTab({ ns }: { ns: ReturnType<() => ScanResult['ns_records']>
               <td className="py-3 font-mono text-xs">{n.ipv4.join(', ') || '—'}</td>
               <td className="py-3 font-mono text-xs">{n.ipv6.join(', ') || '—'}</td>
               <td className="py-3 text-xs">{n.response_time_ms != null ? `${n.response_time_ms}ms` : '—'}</td>
-              <td className="py-3">
-                {n.reachable ? (
-                  <CheckCircle2 className="h-4 w-4 text-pass" aria-label="Reachable" />
-                ) : (
-                  <XCircle className="h-4 w-4 text-critical" aria-label="Unreachable" />
-                )}
+              <td className="py-3"><NsStatusPill ns={n} /></td>
+              <td className="py-3 text-xs text-slate-400">{n.soa_status_label ?? (n.error ?? 'not probed')}</td>
+              <td className="py-3 text-xs text-slate-400">
+                {n.tcp_connect ? n.tcp_connect : '—'}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      <p className="mt-3 text-xs text-slate-500">
+        A REFUSED or not-authoritative SOA response still proves the server is reachable —
+        only a total absence of responses marks it as unresponsive.
+      </p>
     </div>
   )
 }
 
-function ZoneTransferTab({ axfr }: { axfr: ScanResult['axfr_results'] }) {
+const AXFR_STATUS_META: Record<AXFRStatus, { label: string; cls: string }> = {
+  success: { label: 'VULNERABLE — full transfer', cls: 'border-critical/30 bg-critical/10 text-critical' },
+  vulnerable: { label: 'VULNERABLE — full transfer', cls: 'border-critical/30 bg-critical/10 text-critical' },
+  refused: { label: 'Refused (secure)', cls: 'border-pass/30 bg-pass/10 text-pass' },
+  timeout: { label: 'Timed out', cls: 'border-medium/30 bg-medium/10 text-medium' },
+  network_error: { label: 'Network error', cls: 'border-slate-500/30 bg-slate-500/10 text-slate-400' },
+  invalid_response: { label: 'Invalid response', cls: 'border-medium/30 bg-medium/10 text-medium' },
+}
+
+function ZoneTransferTab({ axfr }: { axfr: AXFRResult[] }) {
   if (!axfr || !axfr.length) {
     return <EmptyState title="No AXFR results" description="Zone transfer tests were not performed or returned no data." />
   }
   const [expanded, setExpanded] = useState<string | null>(null)
   return (
     <div className="space-y-3">
-      {axfr.map((a, i) => (
-        <div
-          key={i}
-          className={cn(
-            'card overflow-hidden',
-            a.status === 'vulnerable' && 'border-critical/40',
-          )}
-        >
-          <div className="flex items-center gap-3 p-4 flex-wrap">
-            {a.status === 'vulnerable' ? (
-              <span className="inline-flex items-center gap-1 rounded-md border border-critical/30 bg-critical/10 text-critical px-2 py-0.5 text-xs font-bold uppercase">
-                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                VULNERABLE
-              </span>
-            ) : (
-              <span className={cn(
-                'inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium uppercase',
-                a.status === 'refused' ? 'border-pass/30 bg-pass/10 text-pass' : 'border-slate-500/30 bg-slate-500/10 text-slate-400',
-              )}>
-                {a.status}
-              </span>
+      {axfr.map((a, i) => {
+        const vulnerable = a.vulnerable || a.status === 'vulnerable' || a.status === 'success'
+        const meta = AXFR_STATUS_META[a.status] ?? AXFR_STATUS_META.invalid_response
+        return (
+          <div
+            key={i}
+            className={cn(
+              'card overflow-hidden',
+              vulnerable && 'border-critical/40',
             )}
-            <span className="font-mono text-sm text-slate-200">{a.nameserver}</span>
-            <span className="font-mono text-xs text-slate-500">({a.ip})</span>
-            {a.record_count != null && (
-              <span className="ml-auto text-xs text-slate-400">{a.record_count} records</span>
+          >
+            <div className="flex items-center gap-3 p-4 flex-wrap">
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium uppercase',
+                  meta.cls,
+                )}
+              >
+                {vulnerable && <AlertTriangle className="h-3 w-3" aria-hidden="true" />}
+                {meta.label}
+              </span>
+              <span className="font-mono text-sm text-slate-200">{a.nameserver}</span>
+              <span className="font-mono text-xs text-slate-500">({a.ip})</span>
+              {a.record_count != null && (
+                <span className="text-xs text-slate-400">{a.record_count} records</span>
+              )}
+              {a.duration_ms != null && (
+                <span className="text-xs text-slate-500">{a.duration_ms} ms</span>
+              )}
+              <span className="ml-auto text-xs text-slate-600 font-mono">
+                {a.query_type} / {a.transport}
+              </span>
+            </div>
+            {a.error_detail && (
+              <p className="px-4 pb-3 text-xs text-slate-400 font-mono">{a.error_detail}</p>
+            )}
+            {vulnerable && a.record_preview && a.record_preview.length > 0 && (
+              <div className="border-t border-[var(--border)]">
+                <button
+                  className="w-full text-left px-4 py-2 text-xs text-slate-400 hover:text-slate-200 flex items-center gap-1"
+                  onClick={() => setExpanded(expanded === `${i}` ? null : `${i}`)}
+                  aria-expanded={expanded === `${i}`}
+                >
+                  {expanded === `${i}` ? '▲ Hide' : '▼ Show'} transferred records (first {a.record_preview.length}
+                  {a.record_count && a.record_count > a.record_preview.length
+                    ? ` of ${a.record_count}`
+                    : ''})
+                </button>
+                {expanded === `${i}` && (
+                  <pre className="px-4 pb-4 text-xs font-mono text-slate-300 overflow-auto max-h-72 bg-navy-950">
+                    {a.record_preview.join('\n')}
+                  </pre>
+                )}
+              </div>
             )}
           </div>
-          {a.status === 'vulnerable' && a.record_preview && (
-            <div className="border-t border-[var(--border)]">
-              <button
-                className="w-full text-left px-4 py-2 text-xs text-slate-400 hover:text-slate-200 flex items-center gap-1"
-                onClick={() => setExpanded(expanded === `${i}` ? null : `${i}`)}
-                aria-expanded={expanded === `${i}`}
-              >
-                {expanded === `${i}` ? '▲ Hide' : '▼ Show'} record preview (first {a.record_preview.length})
-              </button>
-              {expanded === `${i}` && (
-                <pre className="px-4 pb-4 text-xs font-mono text-slate-300 overflow-auto max-h-72 bg-navy-950">
-                  {a.record_preview.join('\n')}
-                </pre>
-              )}
-            </div>
-          )}
-        </div>
-      ))}
+        )
+      })}
+      <p className="text-xs text-slate-500">
+        Only a successful, unauthorised zone transfer marks a nameserver as vulnerable.
+        Timeouts and network errors are inconclusive and are never reported as confirmed exposure.
+      </p>
     </div>
   )
 }
 
-function DNSSECTab({ dnssec }: { dnssec: ScanResult['dnssec_results'] }) {
-  if (!dnssec) return <EmptyState title="DNSSEC data unavailable" description="DNSSEC checks were not performed." />
+const DNSSEC_STATUS_META: Record<string, { label: string; cls: string }> = {
+  secure: { label: 'SECURE', cls: 'border-pass/30 bg-pass/10 text-pass' },
+  insecure: { label: 'INSECURE', cls: 'border-medium/30 bg-medium/10 text-medium' },
+  bogus: { label: 'BOGUS', cls: 'border-critical/30 bg-critical/10 text-critical' },
+  indeterminate: { label: 'INDETERMINATE', cls: 'border-slate-500/30 bg-slate-500/10 text-slate-400' },
+  error: { label: 'ERROR', cls: 'border-critical/30 bg-critical/10 text-critical' },
+}
 
-  const Row = ({ label, ok, note }: { label: string; ok: boolean | null; note?: string }) => (
+type DNSSECCheckState = 'pass' | 'fail' | 'warn' | 'unknown'
+
+function DNSSECCheckRow({
+  label, state, value, note,
+}: { label: string; state: DNSSECCheckState; value?: string; note?: string }) {
+  const icon =
+    state === 'pass' ? <CheckCircle2 className="h-5 w-5 text-pass" aria-label="Pass" />
+    : state === 'fail' ? <XCircle className="h-5 w-5 text-critical" aria-label="Fail" />
+    : state === 'warn' ? <AlertTriangle className="h-5 w-5 text-medium" aria-label="Warning" />
+    : <MinusCircle className="h-5 w-5 text-slate-500" aria-label="Unknown" />
+  return (
     <div className="flex items-start gap-3 py-2.5 border-b border-[var(--border)] last:border-0">
-      {ok === null ? (
-        <span className="h-5 w-5 text-slate-500">—</span>
-      ) : ok ? (
-        <CheckCircle2 className="h-5 w-5 text-pass flex-shrink-0" aria-label="Pass" />
-      ) : (
-        <XCircle className="h-5 w-5 text-critical flex-shrink-0" aria-label="Fail" />
-      )}
+      <span className="flex-shrink-0 mt-0.5">{icon}</span>
       <div>
         <p className="text-sm font-medium text-slate-200">{label}</p>
+        {value && <p className="text-xs text-slate-300 mt-0.5">{value}</p>}
         {note && <p className="text-xs text-slate-400 mt-0.5">{note}</p>}
       </div>
     </div>
   )
+}
+
+function DNSSECTab({ dnssec, isDemo }: { dnssec: DNSSECResult | null; isDemo: boolean }) {
+  if (!dnssec) return <EmptyState title="DNSSEC data unavailable" description="DNSSEC checks were not performed." />
+
+  const statusMeta = DNSSEC_STATUS_META[dnssec.validation_status] ?? DNSSEC_STATUS_META.indeterminate
+  const dsValue =
+    dnssec.ds_status === 'present'
+      ? 'DS record present at parent'
+      : dnssec.ds_status === 'missing'
+        ? 'No DS at parent (unsigned delegation)'
+        : dnssec.ds_status === 'error'
+          ? 'DS lookup failed'
+          : 'Unknown'
+  const dsState: DNSSECCheckState =
+    dnssec.ds_status === 'present' ? 'pass'
+    : dnssec.ds_status === 'missing' ? 'warn'
+    : dnssec.ds_status === 'error' ? 'unknown'
+    : 'unknown'
 
   return (
     <div className="grid md:grid-cols-2 gap-8">
@@ -350,30 +472,87 @@ function DNSSECTab({ dnssec }: { dnssec: ScanResult['dnssec_results'] }) {
         <ChainOfTrust chain={dnssec.chain_of_trust} />
       </div>
       <div>
-        <h3 className="text-sm font-semibold text-slate-300 mb-4">DNSSEC Checks</h3>
+        <h3 className="text-sm font-semibold text-slate-300 mb-4">DNSSEC Validation</h3>
         <div className="card p-4">
-          <Row label="DNSSEC Enabled" ok={dnssec.enabled} />
-          <Row label="DNSKEY Present" ok={dnssec.dnskey_present} />
-          <Row label="DS at Parent" ok={dnssec.ds_present_at_parent} note="Delegation Signer at parent zone" />
-          <Row label="Signature Valid" ok={dnssec.signature_valid} />
-          <Row label="NSEC/NSEC3 Present" ok={dnssec.nsec_nsec3_present} note="Authenticated denial-of-existence" />
-          <Row
-            label="Expired RRSIGs"
-            ok={dnssec.rrsig_expired.length === 0}
-            note={dnssec.rrsig_expired.length > 0 ? `${dnssec.rrsig_expired.length} expired signature(s)` : undefined}
+          <div className="flex items-center gap-3 pb-3 mb-2 border-b border-[var(--border)]">
+            <span
+              className={cn(
+                'inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-bold uppercase tracking-wide',
+                statusMeta.cls,
+              )}
+            >
+              {statusMeta.label}
+            </span>
+            <p className="text-sm text-slate-300">{dnssec.validation_status_label}</p>
+          </div>
+          <DNSSECCheckRow
+            label="DNSKEY Present"
+            state={dnssec.dnskey_present ? 'pass' : 'warn'}
+            note={
+              dnssec.dnskey_present
+                ? `${dnssec.ksk_info.length} KSK, ${dnssec.zsk_info.length} ZSK detected`
+                : 'Zone is not signed (no DNSKEY records)'
+            }
           />
-          <Row
+          <DNSSECCheckRow
+            label="DS at Parent"
+            state={dsState}
+            value={dsValue}
+            note="Presence of a DS record establishes the chain of trust link; a missing DS means an unsigned delegation, not a lookup failure"
+          />
+          <DNSSECCheckRow
+            label="DS Matches DNSKEY"
+            state={
+              dnssec.ds_matched_dnskey == null ? 'unknown'
+              : dnssec.ds_matched_dnskey ? 'pass' : 'fail'
+            }
+            value={
+              dnssec.ds_matched_dnskey == null
+                ? 'Could not verify (no matching DS/DNSKEY pair to compare)'
+                : dnssec.ds_matched_dnskey
+                  ? 'DS digest matches a KSK in the DNSKEY set'
+                  : 'DS digest does NOT match any KSK — bogus delegation'
+            }
+          />
+          <DNSSECCheckRow
+            label="RRSIG Signatures"
+            state={
+              dnssec.rrsig_present
+                ? (dnssec.rrsig_expired.length === 0 ? 'pass' : 'fail')
+                : 'unknown'
+            }
+            value={
+              dnssec.rrsig_present
+                ? `${dnssec.rrsig_expired.length} expired, ${dnssec.rrsig_not_yet_valid.length} not yet valid`
+                : 'No RRSIG records were returned — signature validity could not be assessed'
+            }
+            note={
+              dnssec.rrsig_present
+                ? 'Absence of expired signatures is a genuine check only when signatures were returned'
+                : 'This is not a pass: absence of data is not validation'
+            }
+          />
+          <DNSSECCheckRow
+            label={`NSEC${dnssec.nsec_type === 'NSEC3' ? '3' : ''} Present`}
+            state={dnssec.nsec_nsec3_present ? 'pass' : 'warn'}
+            value={dnssec.nsec_type ?? 'None detected (no authenticated denial-of-existence)'}
+          />
+          <DNSSECCheckRow
             label="Algorithm Warnings"
-            ok={dnssec.algorithm_issues.length === 0}
-            note={dnssec.algorithm_issues.length > 0 ? dnssec.algorithm_issues[0].issue : undefined}
+            state={dnssec.algorithm_issues.length === 0 ? 'pass' : 'warn'}
+            value={
+              dnssec.algorithm_issues.length === 0
+                ? 'No deprecated algorithms or weak key sizes in the DNSKEY set'
+                : dnssec.algorithm_issues.map((a) => `${a.algorithm} (key tag ${a.key_tag})`).join(', ')
+            }
           />
         </div>
         {dnssec.errors.length > 0 && (
           <div className="mt-4">
-            <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Errors</h4>
+            <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Notes</h4>
             <ul className="space-y-1">
               {dnssec.errors.map((e, i) => (
-                <li key={i} className="text-xs text-critical/80 font-mono">{e}</li>
+                <li key={i} className="text-xs text-slate-400 font-mono">{e}</li>
               ))}
             </ul>
           </div>
@@ -394,6 +573,17 @@ function DNSSECTab({ dnssec }: { dnssec: ScanResult['dnssec_results'] }) {
             </div>
           </div>
         )}
+        <div className="mt-4 rounded-xl border border-[var(--border)] bg-navy-800/60 p-3">
+          <p className="text-xs text-slate-400 leading-relaxed">
+            <span className="text-slate-300 font-semibold">Resolver: </span>
+            {isDemo
+              ? 'Demo fixture data — no DNS queries were performed.'
+              : dnssec.resolver?.ip
+                ? `Recursive resolver ${dnssec.resolver.ip}. Results reflect what the recursive resolver returned, not independent queries against authoritative infrastructure.`
+                : dnssec.resolver?.validation ?? 'Resolver information unavailable.'}
+            {dnssec.ad_bit ? ' The resolver set the AD (authenticated data) bit on the DNSKEY answer.' : ''}
+          </p>
+        </div>
       </div>
     </div>
   )

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronDown, ChevronUp, Copy, Check, ExternalLink } from 'lucide-react'
-import { SeverityBadge } from '@/components/ui/Badge'
+import { SeverityBadge, FindingTypeBadge } from '@/components/ui/Badge'
 import { copyToClipboard } from '@/lib/utils'
 import type { Finding } from '@/types'
 
@@ -32,6 +32,9 @@ export function FindingCard({ finding, defaultOpen = false }: FindingCardProps) 
         <span className="flex-1 text-sm font-medium text-slate-200 min-w-0 truncate">
           {finding.title}
         </span>
+        {finding.finding_type && (
+          <FindingTypeBadge type={finding.finding_type} className="flex-shrink-0 hidden md:inline-flex" />
+        )}
         <span className="text-xs text-slate-500 flex-shrink-0 hidden sm:block">
           {finding.affected}
         </span>

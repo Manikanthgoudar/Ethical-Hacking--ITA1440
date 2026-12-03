@@ -1,9 +1,10 @@
 import { useState, useRef } from 'react'
 import { motion } from 'framer-motion'
-import { Search, Shield, ChevronRight, Zap, AlertTriangle } from 'lucide-react'
+import { Search, Shield, ChevronRight, Zap, AlertTriangle, FlaskConical } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { validateDomain } from '@/lib/validation'
 import { cn } from '@/lib/utils'
+import { isDemoDomain } from '@/types'
 
 interface ScanFormProps {
   onSubmit: (domain: string, options: { zone_transfer: boolean; dnssec: boolean }) => void
@@ -53,11 +54,12 @@ export function ScanForm({ onSubmit, loading }: ScanFormProps) {
       transition={{ duration: 0.4 }}
     >
       {/* Demo notice */}
-      <div className="mb-6 rounded-xl border border-cyan/20 bg-cyan/5 p-4 flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
+      <div className="mb-6 rounded-xl border border-medium/20 bg-medium/5 p-4 flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
         <div>
-          <p className="text-sm font-medium text-cyan">Try the demo</p>
+          <p className="text-sm font-medium text-medium">Demo mode (fixture data)</p>
           <p className="text-xs text-slate-400 mt-0.5">
-            Load realistic results without hitting live DNS. Tip: <span className="font-mono text-slate-300">zonetransfer.me</span> is a real, intentionally testable AXFR domain.
+            Run a scan using predefined results — clearly labelled as demo data, no live DNS queries.
+            For a real audit, enter any domain you are authorised to test (e.g. <span className="font-mono text-slate-300">zonetransfer.me</span>, a documented testable AXFR zone).
           </p>
         </div>
         <div className="flex gap-2 flex-shrink-0">
@@ -71,6 +73,16 @@ export function ScanForm({ onSubmit, loading }: ScanFormProps) {
           </Button>
         </div>
       </div>
+
+      {isDemoDomain(domain) && (
+        <div className="mb-6 rounded-xl border border-medium/30 bg-medium/10 px-4 py-3 flex items-center gap-2" role="note">
+          <FlaskConical className="h-4 w-4 text-medium flex-shrink-0" aria-hidden="true" />
+          <p className="text-sm text-medium">
+            <span className="font-semibold">DEMO MODE —</span> {domain} uses predefined fixture
+            data. The results will be stored and displayed as demo data, not as a genuine live audit.
+          </p>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} noValidate aria-label="DNS scan form">
         {/* Domain input */}
